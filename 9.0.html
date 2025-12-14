@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Noel V7.6 | Perfect Save Edition</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #050505; font-family: 'Arial', sans-serif; }
+        canvas { display: block; }
+
+        /* UI Overlay */
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 10;
+            display: flex; flex-direction: column; justify-content: space-between; padding: 30px;
+            box-sizing: border-box;
+        }
+
+        .header {
+            color: #FFD700; text-transform: uppercase; letter-spacing: 2px;
+            text-shadow: 0 0 20px rgba(255, 215, 0, 0.6);
+        }
+        .header h1 { margin: 0; font-weight: 300; font-size: 24px; }
+        
+        .instruction-panel {
+            background: rgba(0,0,0,0.6); padding: 15px; border-radius: 8px; border: 1px solid #444;
+            pointer-events: auto; display: inline-block; margin-top: 10px;
+            backdrop-filter: blur(4px);
+        }
+        .instruction-panel p { margin: 5px 0; font-size: 14px; color: #ccc; line-height: 1.6; }
+        .key { 
+            color: #000; font-weight: bold; border: 1px solid #FFD700; 
+            padding: 2px 6px; border-radius: 4px; background: #FFD700; 
+            display: inline-block; min-width: 15px; text-align: center;
+        }
+
+        .status-box {
+            position: absolute; top: 15%; left: 50%; transform: translateX(-50%);
+            text-align: center; color: white; opacity: 0; transition: opacity 0.3s;
+        }
+        .status-text { 
+            font-size: 28px; letter-spacing: 4px; text-transform: uppercase; 
+            text-shadow: 0 0 25px rgba(255,215,0, 0.9); font-weight: 900; color: #FFD700; 
+        }
+
+        .controls { pointer-events: auto; display: flex; gap: 10px; align-items: flex-end;}
+        .btn {
+            border: 1px solid; padding: 10px 20px; font-size: 12px; cursor: pointer; 
+            text-transform: uppercase; transition: 0.3s; backdrop-filter: blur(5px); 
+            border-radius: 4px; font-weight: bold; color: white; background: rgba(255,255,255,0.1);
+        }
+        
+        #upload-btn { border-color: #FF0000; color: #FFaaaa; }
+        #upload-btn:hover { background: #FF0000; color: white; box-shadow: 0 0 15px #FF0000; }
+
+        #save-btn { border-color: #FFD700; color: #FFD700; }
+        #save-btn:hover { background: #FFD700; color: #000; box-shadow: 0 0 15px #FFD700; }
+
+        #loading {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000; color: #FFD700; display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            z-index: 100; transition: opacity 0.5s; 
+        }
+        #loading-text { font-size: 20px; letter-spacing: 5px; margin-bottom: 20px; }
+        
+        /* 错误提示样式 */
+        #error-log {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: #ff5555; background: rgba(0,0,0,0.9); padding: 20px; border: 1px solid red;
+            display: none; z-index: 999; text-align: left; font-family: monospace; max-width: 80%;
+        }
+    </style>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    
+    <script>
+        window.onerror = function(msg, url, line, col, error) {
+            const log = document.getElementById('error-log');
+            if(log) {
+                log.style.display = 'block';
+                log.innerHTML += `ERROR: ${msg}<br>Line: ${line}<br><br>`;
+                document.getElementById('loading').style.display = 'none'; // 隐藏加载条以便看错误
+            }
+        };
+    </script>
+</head>
+<body>
+
+    <div id="loading">
+        <div id="loading-text">LOADING...</div>
+    </div>
+    <div id="error-log"></div>
+
+    <div id="ui-layer">
+        <div class="header">
+            <h1>Noel V7.6 Final</h1>
+            <div class="instruction-panel">
+                <p><span class="key">1</span> Tree &nbsp; <span class="key">2</span> Scatter &nbsp; <span class="key">T</span> Message &nbsp; <span class="key">4</span> Zoom</p>
+                <p><span class="key">W</span> / <span class="key">S</span> Cinematic Zoom</p>
+                <p><span class="key">Arrows</span> Rotate &nbsp; <span class="key">Space</span> Pause</p>
+            </div>
+        </div>
+        
+        <div id="status-display" class="status-box">
+            <span class="status-text">Tree Mode</span>
+        </div>
+
+        <div class="controls">
+            <input type="file" id="file-input" multiple accept="image/*" style="display: none;">
+            <button id="upload-btn" class="btn" onclick="document.getElementById('file-input').click()">+ Upload Photos</button>
+            <button id="save-btn" class="btn">💾 Save EXE</button>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tween.js/18.6.4/tween.umd.js"></script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        // 占位符：保存时会被替换
+        const PRELOADED_IMAGES = []; 
+
+        const CONFIG = {
+            colors: { green: 0x006400, gold: 0xFFD700, red: 0xFF0000, white: 0xFFFFFF },
+            particleCount: 1500,
+            treeHeight: 30, treeRadius: 12, scatterRadius: 40,
+            textTriggerTime: 120 * 1000, 
+            textMessage: "MERRY CHRISTMAS" 
+        };
+
+        // --- Scene & Renderer ---
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x050505, 0.02);
+        
+        const camera = new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 0, 50);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.0;
+        document.body.appendChild(renderer.domElement);
+
+        // --- Post Processing ---
+        const composer = new EffectComposer(renderer);
+        composer.addPass(new RenderPass(scene, camera));
+        
+        const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+        bloom.threshold = 0.7; 
+        bloom.strength = 1.5; 
+        bloom.radius = 0.5;
+        composer.addPass(bloom);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 0.5)); 
+        const mainLight = new THREE.PointLight(0xffaa00, 3, 100);
+        mainLight.position.set(10, 20, 20);
+        scene.add(mainLight);
+
+        const particleGroup = new THREE.Group();
+        scene.add(particleGroup);
+        const particles = [];
+        const photoMeshes = [];
+        const storedPhotoData = [];
+
+        const matGold = new THREE.MeshStandardMaterial({ 
+            color: CONFIG.colors.gold, 
+            roughness: 0.1, metalness: 0.9, 
+            emissive: 0xffd700, emissiveIntensity: 2.0 
+        });
+        const matRed = new THREE.MeshStandardMaterial({ 
+            color: CONFIG.colors.red, 
+            roughness: 0.3, metalness: 0.4,
+            emissive: 0x550000, emissiveIntensity: 0.5
+        });
+        const matGreen = new THREE.MeshStandardMaterial({ color: CONFIG.colors.green, roughness: 0.9 });
+        const geoSphere = new THREE.SphereGeometry(0.3, 8, 8); 
+
+        // --- Text Logic ---
+        function calculateTextPositions(text) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            const fontSize = 100; 
+            const fontMsg = `900 ${fontSize}px "Arial Black", sans-serif`;
+            ctx.font = fontMsg;
+            const measure = ctx.measureText(text);
+            const w = Math.ceil(measure.width);
+            const h = fontSize * 1.5;
+            canvas.width = w; canvas.height = h;
+            ctx.font = fontMsg;
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, w/2, h/2);
+            const imgData = ctx.getImageData(0, 0, w, h).data;
+            const positions = [];
+            const step = 3; 
+            for(let y = 0; y < h; y += step) {
+                for(let x = 0; x < w; x += step) {
+                    if (imgData[(y * w + x) * 4 + 3] > 128) {
+                        const scale = 0.12; 
+                        positions.push(new THREE.Vector3((x - w/2) * scale, -(y - h/2) * scale, 0));
+                    }
+                }
+            }
+            return positions;
+        }
+
+        // --- Particle Init ---
+        function getTreePos(h, maxR) {
+            const y = (Math.random() - 0.5) * h; 
+            const r = maxR * (1 - (y + h/2) / h);
+            const angle = Math.random() * Math.PI * 2;
+            return new THREE.Vector3(Math.cos(angle)*r, y, Math.sin(angle)*r);
+        }
+        function getScatterPos(r) {
+            return new THREE.Vector3(Math.random()-0.5, Math.random()-0.5, Math.random()-0.5).normalize().multiplyScalar(Math.random() * r);
+        }
+
+        function initParticles() {
+            for(let i=0; i<CONFIG.particleCount; i++) {
+                const r = Math.random();
+                let mesh = (r>0.7) ? new THREE.Mesh(geoSphere, matGold) : new THREE.Mesh(geoSphere, matGreen);
+                if (r > 0.9) mesh = new THREE.Mesh(geoSphere, matRed);
+                const tPos = getTreePos(CONFIG.treeHeight, CONFIG.treeRadius);
+                const sPos = getScatterPos(CONFIG.scatterRadius);
+                mesh.position.copy(tPos);
+                particleGroup.add(mesh);
+                particles.push({ mesh, treePos: tPos, scatterPos: sPos, textPos: new THREE.Vector3(), initialScale: mesh.scale.clone(), type: 'ornament' });
+            }
+            // 成功加载后隐藏 Loading
+            document.getElementById('loading').style.display = 'none';
+        }
+        
+        // --- Image Logic ---
+        function compressImage(base64Src) {
+            return new Promise((resolve) => {
+                const img = new Image();
+                img.src = base64Src;
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    let w=img.width, h=img.height;
+                    const max = 512;
+                    if(w>max) { h=Math.round(h*(max/w)); w=max; }
+                    canvas.width=w; canvas.height=h;
+                    canvas.getContext('2d').drawImage(img,0,0,w,h);
+                    resolve(canvas.toDataURL('image/jpeg', 0.8));
+                };
+            });
+        }
+        async function createPhotoMesh(src, isPreloaded=false) {
+            let finalSrc = src;
+            if(!isPreloaded) finalSrc = await compressImage(src);
+            if(!storedPhotoData.includes(finalSrc)) storedPhotoData.push(finalSrc);
+            const img = new Image();
+            img.src = finalSrc;
+            img.onload = () => {
+                const tex = new THREE.Texture(img);
+                tex.needsUpdate = true; tex.colorSpace = THREE.SRGBColorSpace;
+                const mesh = new THREE.Mesh(
+                    new THREE.PlaneGeometry(img.width/img.height * 3, 3),
+                    new THREE.MeshBasicMaterial({ 
+                        map: tex, 
+                        side: THREE.DoubleSide, 
+                        transparent: true,
+                        color: 0xcccccc 
+                    })
+                );
+                const tPos = getTreePos(CONFIG.treeHeight+5, CONFIG.treeRadius+2);
+                const sPos = getScatterPos(CONFIG.scatterRadius);
+                mesh.position.copy(tPos);
+                particleGroup.add(mesh);
+                photoMeshes.push(mesh);
+                particles.push({ mesh, treePos: tPos, scatterPos: sPos, textPos: new THREE.Vector3(), initialScale: mesh.scale.clone(), type: 'photo' });
+            };
+        }
+        document.getElementById('file-input').addEventListener('change', (e) => {
+            Array.from(e.target.files).forEach(f => {
+                const r = new FileReader();
+                r.onload = (ev) => createPhotoMesh(ev.target.result);
+                r.readAsDataURL(f);
+            });
+        });
+
+        // --- State Control ---
+        const STATE = { TREE: 'tree', SCATTER: 'scatter', ZOOM: 'zoom', TEXT: 'text' };
+        let currentState = STATE.TREE;
+        let manualRotation = { x: 0, y: 0 };
+        let autoSpin = true;
+        
+        let zoomSpeed = 0; 
+        const ZOOM_ACCEL = 0.05;    
+        const ZOOM_FRICTION = 0.92; 
+
+        function transitionTo(newState) {
+            if (currentState === newState && newState !== STATE.TEXT) return; 
+            currentState = newState;
+
+            const uiStatus = document.getElementById('status-display');
+            const statusText = uiStatus.querySelector('.status-text');
+            
+            let textTargets = [];
+            if (newState === STATE.TEXT) {
+                statusText.innerText = CONFIG.textMessage;
+                uiStatus.style.opacity = 1;
+                textTargets = calculateTextPositions(CONFIG.textMessage);
+                
+                new TWEEN.Tween(camera.position).to({ x: 0, y: 0, z: 100 }, 2000).easing(TWEEN.Easing.Cubic.Out).start();
+                new TWEEN.Tween(particleGroup.rotation).to({ x: 0, y: 0 }, 1000).start();
+                manualRotation = { x: 0, y: 0 };
+
+            } else {
+                const map = { [STATE.TREE]: '🎄 TREE MODE', [STATE.SCATTER]: '✨ SCATTER MODE', [STATE.ZOOM]: '🖼️ MEMORY ZOOM' };
+                statusText.innerText = map[newState] || "";
+                uiStatus.style.opacity = 1;
+                
+                if (newState === STATE.TREE) {
+                    new TWEEN.Tween(camera.position).to({ x: 0, y: 0, z: 50 }, 2000).start();
+                    new TWEEN.Tween(particleGroup.rotation).to({ x: 0, y: 0, z: 0 }, 1500).easing(TWEEN.Easing.Cubic.Out).start();
+                    manualRotation = { x: 0, y: 0 }; 
+                }
+            }
+
+            const shuffledParticles = [...particles].sort(() => 0.5 - Math.random());
+            let textIdx = 0;
+            shuffledParticles.forEach(p => {
+                let targetPos;
+                let targetScale = p.initialScale;
+                
+                if (newState === STATE.TEXT) {
+                    if (textIdx < textTargets.length) {
+                        p.textPos = textTargets[textIdx];
+                        targetPos = p.textPos;
+                        textIdx++;
+                        if (p.type === 'photo') targetScale = { x: 0.5, y: 0.5, z: 0.5 };
+                        else targetScale = { x: 0.35, y: 0.35, z: 0.35 }; 
+                    } else {
+                        targetPos = getScatterPos(90); targetPos.z -= 50;
+                    }
+                } else if (newState === STATE.TREE) {
+                    targetPos = p.treePos;
+                } else {
+                    targetPos = p.scatterPos;
+                }
+
+                new TWEEN.Tween(p.mesh.position).to(targetPos, 2000 + Math.random() * 500).easing(TWEEN.Easing.Exponential.InOut).start();
+                new TWEEN.Tween(p.mesh.rotation).to({ x: Math.random()*6, y: Math.random()*6 }, 2000).start();
+                if (newState !== STATE.ZOOM) new TWEEN.Tween(p.mesh.scale).to(targetScale, 1500).start();
+            });
+
+            if (newState === STATE.ZOOM && photoMeshes.length > 0) {
+                const photo = photoMeshes[Math.floor(Math.random() * photoMeshes.length)];
+                new TWEEN.Tween(photo.position).to({ x: 0, y: 0, z: 40 }, 1500).easing(TWEEN.Easing.Cubic.Out).start();
+                new TWEEN.Tween(photo.scale).to({ x: 2, y: 2, z: 2 }, 1500).start();
+                photo.lookAt(camera.position); photo.rotation.z = 0;
+            }
+        }
+
+        // --- Keyboard Controls ---
+        const keys = { w: false, s: false };
+        window.addEventListener('keydown', (e) => {
+            const key = e.key.toUpperCase();
+            if (key === 'W' || e.key === '+' || e.key === '=') keys.w = true;
+            if (key === 'S' || e.key === '-' || e.key === '_') keys.s = true;
+
+            switch(e.key) {
+                case '1': transitionTo(STATE.TREE); break;
+                case '2': transitionTo(STATE.SCATTER); break;
+                case '3': transitionTo(STATE.TEXT); break;
+                case '4': transitionTo(STATE.ZOOM); break;
+                case 'Enter': transitionTo(STATE.TEXT); break;
+                case ' ': autoSpin = !autoSpin; break;
+                case 'ArrowUp': manualRotation.x -= 0.1; e.preventDefault(); break;
+                case 'ArrowDown': manualRotation.x += 0.1; e.preventDefault(); break;
+                case 'ArrowLeft': manualRotation.y -= 0.1; e.preventDefault(); break;
+                case 'ArrowRight': manualRotation.y += 0.1; e.preventDefault(); break;
+            }
+            if (key === 'T') transitionTo(STATE.TEXT);
+        });
+
+        window.addEventListener('keyup', (e) => {
+             const key = e.key.toUpperCase();
+             if (key === 'W' || e.key === '+' || e.key === '=') keys.w = false;
+             if (key === 'S' || e.key === '-' || e.key === '_') keys.s = false;
+        });
+
+        // --- 修复点：彻底重写保存逻辑 ---
+        document.getElementById('save-btn').addEventListener('click', () => {
+            const btn = document.getElementById('save-btn');
+            btn.innerText = "Saving...";
+            
+            // 1. 获取当前HTML
+            let html = document.documentElement.outerHTML;
+
+            // 2. 移除旧的 Canvas 和临时状态，保证新文件干净
+            // 移除当前运行生成的 Canvas（新文件打开会自动重新生成）
+            html = html.replace(/<canvas[\s\S]*?<\/canvas>/g, '');
+            
+            // 恢复 Loading 界面显示状态（确保新文件打开时能看到Loading）
+            // 将 id="loading" 上的 style="..." 属性清除
+            html = html.replace(/(id="loading"[^>]*?)(\s*style="[^"]*")/, '$1');
+
+            // 3. 安全注入数据 (使用非贪婪正则，防止误删代码)
+            const dataStr = JSON.stringify(storedPhotoData);
+            html = html.replace(
+                /const\s+PRELOADED_IMAGES\s*=\s*\[[\s\S]*?\];?/, 
+                `const PRELOADED_IMAGES = ${dataStr};`
+            );
+
+            // 4. 下载
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([html], {type:'text/html'}));
+            a.download = 'noel_fixed.html';
+            a.click();
+            btn.innerText = "Saved!";
+            setTimeout(() => btn.innerText="💾 Save EXE", 2000);
+        });
+
+        initParticles();
+        if(PRELOADED_IMAGES.length) PRELOADED_IMAGES.forEach(s => createPhotoMesh(s, true));
+        setTimeout(() => transitionTo(STATE.TEXT), CONFIG.textTriggerTime);
+
+        // --- Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+            TWEEN.update();
+            
+            if (currentState === STATE.TREE && autoSpin) {
+                particleGroup.rotation.y += 0.002;
+            } else {
+                particleGroup.rotation.x += (manualRotation.x - particleGroup.rotation.x) * 0.05;
+                particleGroup.rotation.y += (manualRotation.y - particleGroup.rotation.y) * 0.05;
+            }
+
+            if (keys.w) zoomSpeed -= ZOOM_ACCEL; 
+            if (keys.s) zoomSpeed += ZOOM_ACCEL; 
+            zoomSpeed *= ZOOM_FRICTION;
+            camera.position.z += zoomSpeed;
+            if (camera.position.z < 5) { camera.position.z = 5; zoomSpeed = 0; }
+            if (camera.position.z > 200) { camera.position.z = 200; zoomSpeed = 0; }
+
+            composer.render();
+        }
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth/window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+        animate();
+    </script>
+</body>
+</html>
